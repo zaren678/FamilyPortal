@@ -19,6 +19,7 @@ import com.johnanderson.familyportal.ha.HomeAssistantAuthManager
 import com.johnanderson.familyportal.ha.HomeAssistantCatalogClient
 import com.johnanderson.familyportal.ha.HomeAssistantDiscovery
 import com.johnanderson.familyportal.ha.HomeAssistantWeatherClient
+import com.johnanderson.familyportal.ha.VolumeMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -72,6 +73,7 @@ class AppGraph(application: Application) {
         homeAssistantClient,
         cameraRepository,
     )
+    val volumeMonitor = VolumeMonitor(settingsRepository, homeAssistantAuthManager, homeAssistantClient)
     val coordinator = AppCoordinator(applicationScope)
 
 }

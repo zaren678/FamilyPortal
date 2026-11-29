@@ -10,17 +10,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.flow.retryWhen
-import java.io.IOException
 import java.time.Duration
 import java.time.Instant
-import kotlin.random.Random
 
 /**
  * Watches Home Assistant for the configured doorbell sensor. Shared by the Portal's
@@ -79,9 +73,8 @@ private const val TAG = "FamilyPortalDoorbell"
 private val CATCH_UP_WINDOW: Duration = Duration.ofMinutes(2)
 
 /**
- * Transitions of [sensorEntityId] for as long as this is collected. Reconnects after
- * any failure (quickly once a connection has worked) and refreshes the token after
- * auth failures. Each connection starts with the sensor's current state, so a visit
+ * Transitions of [sensorEntityId] for as long as this is collected, reconnecting after
+ * any failure. Each connection starts with the sensor's current state, so a visit
  * that began during a dropped connection or a restart isn't missed.
  */
 internal fun watchDoorbellSensor(
@@ -91,39 +84,18 @@ internal fun watchDoorbellSensor(
     now: () -> Instant = Instant::now,
 ): Flow<DoorbellTransition> {
     var known: HomeAssistantEntityState? = null
-    var failures = 0
-    var forceRefresh = false
-    return flow {
-        val token = accessToken(forceRefresh)
-        forceRefresh = false
-        if (token.isNullOrBlank()) throw IOException("Not signed in to Home Assistant")
-        var connected = false
-        emitAll(
-            entityStates(token).mapNotNull { current ->
-                val transition = if (connected) {
-                    doorbellTransition(known?.state, current.state).also {
-                        Log.i(TAG, "Doorbell sensor ${known?.state} -> ${current.state}; transition=$it")
-                    }
-                } else {
-                    connected = true
-                    failures = 0
-                    catchUpTransition(known, current, now()).also {
-                        Log.i(
-                            TAG,
-                            "Watching $sensorEntityId: ${current.state} since ${current.lastChanged}; transition=$it",
-                        )
-                    }
-                }
-                known = current
-                transition
-            },
-        )
-        throw IOException("Home Assistant event stream ended")
-    }.retryWhen { cause, _ ->
-        if (cause is HomeAssistantAuthenticationException) forceRefresh = true
-        Log.w(TAG, "Home Assistant event stream failed; retrying", cause)
-        delay(reconnectDelayMillis(failures++))
-        true
+    return reconnectingSubscription(TAG, accessToken, entityStates) { current, initial ->
+        val transition = if (initial) {
+            catchUpTransition(known, current, now()).also {
+                Log.i(TAG, "Watching $sensorEntityId: ${current.state} since ${current.lastChanged}; transition=$it")
+            }
+        } else {
+            doorbellTransition(known?.state, current.state).also {
+                Log.i(TAG, "Doorbell sensor ${known?.state} -> ${current.state}; transition=$it")
+            }
+        }
+        known = current
+        transition
     }
 }
 
@@ -147,7 +119,3 @@ internal fun catchUpTransition(
         else -> null
     }
 }
-
-/** 1, 2, 4, 8, then every 15 seconds, with jitter. Home Assistant is usually on the LAN, so retrying is cheap. */
-internal fun reconnectDelayMillis(failures: Int): Long =
-    (1_000L shl failures.coerceIn(0, 4)).coerceAtMost(15_000L) + Random.nextLong(0, 250)

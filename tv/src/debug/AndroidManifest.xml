@@ -12,5 +12,15 @@
                 <action android:name="com.johnanderson.familyportal.tv.DEBUG_DOORBELL" />
             </intent-filter>
         </receiver>
+        <!-- Debug builds only. Shows the volume bar over whatever is playing, optionally
+             with a float "level" (0 to 1) and boolean "muted" extra; the README has the command. -->
+        <receiver
+            android:name=".overlay.DebugVolumeReceiver"
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="com.johnanderson.familyportal.tv.DEBUG_VOLUME" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

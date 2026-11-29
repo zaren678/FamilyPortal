@@ -256,7 +256,7 @@ private fun BoxScope.OverlayLabel(icon: ImageVector, text: String, highlighted: 
 }
 
 /** Lifecycle for a window that lives outside any activity, so Compose can run in it. */
-private class OverlayLifecycleOwner : SavedStateRegistryOwner {
+internal class OverlayLifecycleOwner : SavedStateRegistryOwner {
     private val lifecycleRegistry = LifecycleRegistry(this)
     private val savedStateController = SavedStateRegistryController.create(this)
 

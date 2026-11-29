@@ -37,6 +37,7 @@ import com.johnanderson.familyportal.ha.FrigateEvent
 import com.johnanderson.familyportal.ha.HomeAssistantAuthActivity
 import com.johnanderson.familyportal.tv.overlay.TvOverlayService
 import com.johnanderson.familyportal.tv.overlay.doorbellPopupConfigured
+import com.johnanderson.familyportal.tv.overlay.volumeBarConfigured
 import com.johnanderson.familyportal.tv.ui.FamilyPortalTvTheme
 import com.johnanderson.familyportal.tv.ui.TvEventClipViewer
 import com.johnanderson.familyportal.tv.ui.TvEventHistoryScreen
@@ -105,8 +106,9 @@ private fun FamilyPortalTvApp(viewModel: PortalViewModel, historyViewModel: Even
     val context = LocalContext.current
     val activity = LocalActivity.current
     val popupConfigured = doorbellPopupConfigured(settings)
-    LaunchedEffect(popupConfigured) {
-        if (popupConfigured) TvOverlayService.start(context)
+    val overlayServiceNeeded = popupConfigured || volumeBarConfigured(settings)
+    LaunchedEffect(overlayServiceNeeded) {
+        if (overlayServiceNeeded) TvOverlayService.start(context)
     }
     // Re-checked on every lifecycle change so it updates after returning from system settings.
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
@@ -184,6 +186,8 @@ private fun FamilyPortalTvApp(viewModel: PortalViewModel, historyViewModel: Even
             onSelectDoorbellCamera = viewModel::setDoorbellCamera,
             onOpenOverlaySettings = { openOverlaySettings(context) },
             onTestDoorbellPopup = { TvOverlayService.showTestPopup(context) },
+            onSelectVolumeEntity = viewModel::selectVolumeEntity,
+            onTestVolumeBar = { TvOverlayService.showTestVolumeBar(context) },
             onOpenStatus = { showStatus = true },
             onDone = { showSetup = false },
         )

@@ -128,6 +128,32 @@ class HomeAssistantClientTest {
         assertEquals("only authenticates", 1, received.size)
     }
 
+    @Test
+    fun entitiesTracksAttributesWithoutAffectingTheConnectionState() = runBlocking {
+        serve { webSocket ->
+            webSocket.send("""{"id":1,"type":"result","success":true,"result":null}""")
+            webSocket.send(
+                """{"id":1,"type":"event","event":{"a":{"$RECEIVER":{"s":"on","a":{"volume_level":0.4,""" +
+                    """"is_volume_muted":false,"source":"Shield"},"c":"01JB0","lc":1761854400.0}}}}""",
+            )
+            webSocket.send("""{"id":1,"type":"event","event":{"c":{"$RECEIVER":{"+":{"a":{"volume_level":0.405},"c":"01JB1","lu":1761854401.0}}}}}""")
+            webSocket.send("""{"id":1,"type":"event","event":{"c":{"$RECEIVER":{"+":{"s":"off","c":"01JB2","lc":1761854402.0},"-":{"a":["volume_level","is_volume_muted","source"]}}}}}""")
+        }
+
+        val entities = withTimeout(TIMEOUT_MILLIS) {
+            client.entities(server.url("/").toString(), "secret", RECEIVER).take(3).toList()
+        }
+
+        assertEquals(listOf("on", "on", "off"), entities.map { it.state })
+        assertEquals("0.4", entities[0].attributes["volume_level"].toString())
+        assertEquals("0.405", entities[1].attributes["volume_level"].toString())
+        assertEquals("\"Shield\"", entities[1].attributes["source"].toString())
+        assertEquals("unchanged by attribute updates", entities[0].lastChanged, entities[1].lastChanged)
+        assertEquals(emptySet<String>(), entities[2].attributes.keys)
+        assertEquals(Instant.ofEpochMilli(1_761_854_402_000), entities[2].lastChanged)
+        assertEquals(ConnectionState.DISCONNECTED, client.connectionState.value)
+    }
+
     /** Authenticates like Home Assistant, then hands subscriptions to [onSubscribe]. */
     private fun serve(onSubscribe: (WebSocket) -> Unit) {
         server.enqueue(
@@ -156,6 +182,7 @@ class HomeAssistantClientTest {
 
     private companion object {
         const val SENSOR = "binary_sensor.front_door_person"
+        const val RECEIVER = "media_player.media_room_denon_avr_s730h"
         const val TIMEOUT_MILLIS = 5_000L
     }
 }

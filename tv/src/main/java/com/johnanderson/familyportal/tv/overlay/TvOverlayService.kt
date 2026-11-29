@@ -25,6 +25,7 @@ import com.johnanderson.familyportal.core.AppUiState
 import com.johnanderson.familyportal.core.CameraConfig
 import com.johnanderson.familyportal.core.PortalOverlay
 import com.johnanderson.familyportal.ha.DoorbellTransition
+import com.johnanderson.familyportal.ha.MediaPlayerVolume
 import com.johnanderson.familyportal.tv.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,14 +40,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Runs the top-right camera window: doorbell alerts from the Home Assistant sensor,
- * and a pinned camera that comes back once an alert ends. Stops itself when the
- * doorbell isn't set up and nothing is pinned.
+ * Runs the windows drawn over other apps: the top-right camera window (doorbell
+ * alerts from the Home Assistant sensor, and a pinned camera that comes back once an
+ * alert ends) and the volume bar. Stops itself when none of them are needed.
  */
 class TvOverlayService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val graph get() = (application as FamilyPortalApplication).graph
     private lateinit var overlay: CameraOverlay
+    private lateinit var volumeBar: VolumeOverlay
+    /** The last volume change seen, for the volume bar's test. */
+    private var lastVolume: MediaPlayerVolume? = null
     private val dreaming = MutableStateFlow(false)
     private var watchingConfiguration = false
 
@@ -86,7 +90,9 @@ class TvOverlayService : Service() {
             addAction(Intent.ACTION_DREAMING_STOPPED)
         }
         ContextCompat.registerReceiver(this, systemEvents, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        volumeBar = VolumeOverlay(this, scope)
         listenForDoorbell()
+        listenForVolume()
         scope.launch(Dispatchers.IO) { graph.doorbellMonitor.keepDoorbellStreamWarm() }
         showOverlay()
         unpinRemovedCameras()
@@ -94,10 +100,19 @@ class TvOverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val testPopup = intent?.action == ACTION_TEST_POPUP
+        val testVolume = when {
+            intent?.action != ACTION_TEST_VOLUME_BAR -> null
+            intent.hasExtra(EXTRA_VOLUME_LEVEL) -> MediaPlayerVolume(
+                level = intent.getFloatExtra(EXTRA_VOLUME_LEVEL, 0f).toDouble(),
+                muted = intent.getBooleanExtra(EXTRA_VOLUME_MUTED, false),
+            )
+            else -> lastVolume ?: SAMPLE_VOLUME
+        }
         scope.launch {
             if (testPopup) startTestPopup()
-            // Started after any test popup so the check below doesn't stop the
-            // service before the popup it was started for appears.
+            testVolume?.let { volumeBar.show(it, TEST_VOLUME_BAR_MILLIS) }
+            // Started after any test popup or volume bar so the check below doesn't
+            // stop the service before what it was started for appears.
             if (!watchingConfiguration) {
                 watchingConfiguration = true
                 stopWhenNotNeeded()
@@ -111,6 +126,7 @@ class TvOverlayService : Service() {
     override fun onDestroy() {
         unregisterReceiver(systemEvents)
         overlay.hide()
+        volumeBar.hide()
         scope.cancel()
         super.onDestroy()
     }
@@ -137,6 +153,18 @@ class TvOverlayService : Service() {
                             postRollSeconds = settings.alertDurationSeconds,
                         )
                     }
+                }
+            }
+        }
+    }
+
+    private fun listenForVolume() {
+        scope.launch(Dispatchers.IO) {
+            graph.volumeMonitor.changes().collect { volume ->
+                withContext(Dispatchers.Main) {
+                    lastVolume = volume
+                    // The TV being off also covers the receiver showing another input's picture.
+                    if (getSystemService<PowerManager>()?.isInteractive != false) volumeBar.show(volume)
                 }
             }
         }
@@ -187,13 +215,16 @@ class TvOverlayService : Service() {
 
     private suspend fun stopWhenNotNeeded() {
         combine(
-            graph.settingsRepository.settings.map(::doorbellPopupConfigured),
+            graph.settingsRepository.settings.map { doorbellPopupConfigured(it) || volumeBarConfigured(it) },
             graph.coordinator.state,
-        ) { configured, state -> configured || state.overlay is PortalOverlay.Doorbell || state.pinnedCameraId != null }
+            volumeBar.showing,
+        ) { configured, state, volumeShowing ->
+            configured || state.overlay is PortalOverlay.Doorbell || state.pinnedCameraId != null || volumeShowing
+        }
             .distinctUntilChanged()
             .collect { needed ->
                 if (!needed) {
-                    Log.i(TAG, "No doorbell popup or pinned camera; stopping")
+                    Log.i(TAG, "No doorbell popup, volume bar, or pinned camera; stopping")
                     stopSelf()
                 }
             }
@@ -224,6 +255,11 @@ class TvOverlayService : Service() {
         private const val DOORBELL_MAX_DURATION_SECONDS = 4 * 60
         private const val TEST_POPUP_SECONDS = 15
         private const val ACTION_TEST_POPUP = "com.johnanderson.familyportal.tv.action.TEST_DOORBELL_POPUP"
+        private const val ACTION_TEST_VOLUME_BAR = "com.johnanderson.familyportal.tv.action.TEST_VOLUME_BAR"
+        private const val EXTRA_VOLUME_LEVEL = "level"
+        private const val EXTRA_VOLUME_MUTED = "muted"
+        private const val TEST_VOLUME_BAR_MILLIS = 5_000L
+        private val SAMPLE_VOLUME = MediaPlayerVolume(level = 0.4, muted = false)
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, TvOverlayService::class.java))
@@ -233,6 +269,16 @@ class TvOverlayService : Service() {
             context.startForegroundService(
                 Intent(context, TvOverlayService::class.java).setAction(ACTION_TEST_POPUP),
             )
+        }
+
+        /**
+         * Shows the volume bar for a few seconds over whatever is playing: [level] (0–1)
+         * if given, otherwise the last volume change seen, or a sample.
+         */
+        fun showTestVolumeBar(context: Context, level: Float? = null, muted: Boolean = false) {
+            val intent = Intent(context, TvOverlayService::class.java).setAction(ACTION_TEST_VOLUME_BAR)
+            if (level != null) intent.putExtra(EXTRA_VOLUME_LEVEL, level).putExtra(EXTRA_VOLUME_MUTED, muted)
+            context.startForegroundService(intent)
         }
 
         /** Keeps [cameraId] in the corner window whenever Family Portal isn't on screen. */
@@ -249,6 +295,10 @@ internal fun doorbellPopupConfigured(settings: AppSettings): Boolean =
     settings.homeAssistantUrl.isNotBlank() &&
         settings.doorbellSensorEntityId.isNotBlank() &&
         settings.cameras.any { it.isDoorbell }
+
+/** The volume bar needs Home Assistant and a media player to watch. */
+internal fun volumeBarConfigured(settings: AppSettings): Boolean =
+    settings.homeAssistantUrl.isNotBlank() && settings.volumeEntityId.isNotBlank()
 
 /** A doorbell alert takes the corner; otherwise the pin, unless Family Portal or the screensaver is showing. */
 internal fun overlayContent(

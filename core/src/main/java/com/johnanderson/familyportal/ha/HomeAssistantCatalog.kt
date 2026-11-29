@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -111,6 +112,8 @@ data class HomeAssistantCatalog(
     val personSensors: List<HomeAssistantEntityChoice>,
     val cameras: List<HomeAssistantEntityChoice>,
     val weather: List<HomeAssistantEntityChoice> = emptyList(),
+    /** Media players whose volume Home Assistant can set, such as receivers, soundbars, and speakers. */
+    val mediaPlayers: List<HomeAssistantEntityChoice> = emptyList(),
 )
 
 class HomeAssistantCatalogClient(
@@ -148,6 +151,10 @@ class HomeAssistantCatalogClient(
                 .sortedBy(HomeAssistantEntityChoice::name),
             weather = choices.filter { it.entityId.startsWith("weather.") }
                 .sortedBy(HomeAssistantEntityChoice::name),
+            mediaPlayers = states.zip(choices)
+                .filter { (state, _) -> state.isVolumeControllable() }
+                .map { (_, choice) -> choice }
+                .sortedBy(HomeAssistantEntityChoice::name),
         )
     }
 
@@ -165,7 +172,15 @@ class HomeAssistantCatalogClient(
         // Other integrations may use these names for anything, so they're read leniently.
         @kotlinx.serialization.SerialName("camera_name") val frigateCameraName: JsonElement? = null,
         @kotlinx.serialization.SerialName("client_id") val frigateClientId: JsonElement? = null,
+        @kotlinx.serialization.SerialName("supported_features") val supportedFeatures: JsonElement? = null,
     )
+
+    /** A media player that supports MediaPlayerEntityFeature.VOLUME_SET, which is what reports volume_level. */
+    private fun StateResponse.isVolumeControllable(): Boolean {
+        if (!entityId.startsWith("media_player.")) return false
+        val features = (attributes.supportedFeatures as? JsonPrimitive)?.longOrNull ?: return false
+        return (features and VOLUME_SET_FEATURE) != 0L
+    }
 
     private fun StateResponse.frigateCamera(): FrigateCamera? {
         if (!entityId.startsWith("camera.")) return null
@@ -179,5 +194,6 @@ class HomeAssistantCatalogClient(
         val PERSON_TERMS = listOf("person", "doorbell", "front door", "visitor")
         // Frigate's default MQTT client ID, which the integration uses to name the server.
         const val DEFAULT_FRIGATE_INSTANCE = "frigate"
+        const val VOLUME_SET_FEATURE = 4L
     }
 }

@@ -47,6 +47,8 @@ data class AppSettings(
     val homeAssistantRevision: Int = 0,
     val doorbellSensorEntityId: String = "",
     val weatherEntityId: String = "",
+    /** The media player whose volume changes the TV shows over other apps; blank turns the volume bar off. */
+    val volumeEntityId: String = "",
     val cameras: List<CameraConfig> = emptyList(),
     val alertDurationSeconds: Int = 30,
 )

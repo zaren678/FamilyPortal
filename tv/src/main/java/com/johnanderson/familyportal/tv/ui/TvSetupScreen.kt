@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
@@ -103,6 +104,8 @@ fun TvSetupScreen(
     onSelectDoorbellCamera: (String) -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onTestDoorbellPopup: () -> Unit,
+    onSelectVolumeEntity: (String) -> Unit,
+    onTestVolumeBar: () -> Unit,
     onOpenStatus: () -> Unit,
     onDone: () -> Unit,
 ) {
@@ -286,6 +289,15 @@ fun TvSetupScreen(
                     onOpenOverlaySettings = onOpenOverlaySettings,
                     onTestDoorbellPopup = onTestDoorbellPopup,
                 )
+
+                volumeBarSection(
+                    settings = settings,
+                    catalog = catalog,
+                    overlayPermissionGranted = overlayPermissionGranted,
+                    onSelectVolumeEntity = onSelectVolumeEntity,
+                    onOpenOverlaySettings = onOpenOverlaySettings,
+                    onTestVolumeBar = onTestVolumeBar,
+                )
             }
             item { Spacer(Modifier.height(24.dp)) }
         }
@@ -361,6 +373,58 @@ private fun LazyListScope.doorbellPopupSection(
             leadingContent = { Icon(Icons.Default.PictureInPicture, contentDescription = null) },
             headlineContent = { Text("Test popup") },
             supportingContent = { Text("15 seconds") },
+        )
+    }
+}
+
+private fun LazyListScope.volumeBarSection(
+    settings: AppSettings,
+    catalog: HomeAssistantCatalog,
+    overlayPermissionGranted: Boolean,
+    onSelectVolumeEntity: (String) -> Unit,
+    onOpenOverlaySettings: () -> Unit,
+    onTestVolumeBar: () -> Unit,
+) {
+    sectionHeader("Volume bar", Icons.AutoMirrored.Filled.VolumeUp)
+    message("Shows the volume over whatever's playing when it changes, for a receiver or soundbar that can't show its own.")
+    item(key = "volume-off") {
+        ListItem(
+            selected = settings.volumeEntityId.isBlank(),
+            onClick = { onSelectVolumeEntity("") },
+            leadingContent = { Icon(Icons.AutoMirrored.Filled.VolumeOff, contentDescription = null) },
+            headlineContent = { Text("Off") },
+        )
+    }
+    if (catalog.mediaPlayers.isEmpty()) message("No media players with volume control found in Home Assistant")
+    items(catalog.mediaPlayers, key = { player -> "volume-player-${player.entityId}" }) { player ->
+        ListItem(
+            selected = player.entityId == settings.volumeEntityId,
+            onClick = { onSelectVolumeEntity(player.entityId) },
+            headlineContent = { Text(player.name) },
+            supportingContent = { Text(player.entityId) },
+        )
+    }
+    if (settings.volumeEntityId.isBlank()) return
+
+    item(key = "volume-permission") {
+        ListItem(
+            selected = false,
+            onClick = onOpenOverlaySettings,
+            headlineContent = { Text("Display over other apps") },
+            supportingContent = if (overlayPermissionGranted) null else {
+                { Text("Required: select, then allow") }
+            },
+            trailingContent = { Switch(checked = overlayPermissionGranted, onCheckedChange = null) },
+        )
+    }
+    item(key = "volume-test") {
+        ListItem(
+            selected = false,
+            onClick = onTestVolumeBar,
+            enabled = overlayPermissionGranted,
+            leadingContent = { Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null) },
+            headlineContent = { Text("Test volume bar") },
+            supportingContent = { Text("5 seconds") },
         )
     }
 }

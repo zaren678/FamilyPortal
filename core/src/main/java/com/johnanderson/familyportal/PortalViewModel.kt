@@ -239,6 +239,11 @@ class PortalViewModel(
         graph.settingsRepository.update { it.copy(weatherEntityId = entityId) }
     }
 
+    /** A blank [entityId] turns the TV's volume bar off. */
+    fun selectVolumeEntity(entityId: String) = viewModelScope.launch {
+        graph.settingsRepository.update { it.copy(volumeEntityId = entityId) }
+    }
+
     fun addDiscoveredCamera(camera: HomeAssistantCameraChoice, doorbell: Boolean) =
         saveCamera(
             existingId = null,

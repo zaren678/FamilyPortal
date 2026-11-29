@@ -6,10 +6,10 @@ Dedicated landscape Android dashboard for a shared Google Calendar, Home Assista
 
 | Module | Contents |
 | --- | --- |
-| `:core` | Settings and secure storage, Room calendar cache, Google and Home Assistant auth, HA discovery/catalog/weather, `CameraRepository`, Frigate event history, `PortalViewModel` |
+| `:core` | Settings and secure storage, Room calendar cache, Google and Home Assistant auth, HA discovery/catalog/weather, `CameraRepository`, Frigate event history, doorbell and volume monitors, `PortalViewModel` |
 | `:core-ui` | Shared Compose: theme, live camera preview and full-screen player, event snapshots and clip player, event dialog, calendar colours, weather panel |
 | `:app` | Portal app (`com.johnanderson.familyportal`): touch UI, Settings, doorbell service, boot receiver, HOME role |
-| `:tv` | Android TV app (`com.johnanderson.familyportal.tv`): D-pad dashboard, full-screen camera viewer, TV setup, doorbell popup |
+| `:tv` | Android TV app (`com.johnanderson.familyportal.tv`): D-pad dashboard, full-screen camera viewer, TV setup, doorbell popup, volume bar |
 
 Each device keeps its own settings and sign-ins; nothing is copied between the Portal and the TV.
 
@@ -88,7 +88,7 @@ Tap an event to play its recording, from a few seconds before to a few after. An
 
 ## Android TV
 
-The TV app shows live cameras, today's agenda, and weather, plus a pinned camera and an optional doorbell popup. It has no HOME role or PIN.
+The TV app shows live cameras, today's agenda, and weather, plus a pinned camera, an optional doorbell popup, and an optional volume bar. It has no HOME role or PIN.
 
 ```bash
 ./gradlew :tv:assembleDebug
@@ -119,4 +119,18 @@ When the sensor turns on while the TV is in use, a muted live view of the doorbe
 
 ```bash
 adb shell am broadcast -a com.johnanderson.familyportal.tv.DEBUG_DOORBELL -p com.johnanderson.familyportal.tv
+```
+
+### Volume bar
+
+For an AV receiver or soundbar that can't show its own volume over a 4K picture. In Settings, under **Volume bar**, pick the Home Assistant media player whose volume to show (or **Off**), then turn on **Display over other apps** if it isn't already. The list has every media player whose volume Home Assistant can set, so each TV can pick the receiver or soundbar in its own room.
+
+Whenever that player's volume or mute changes while the TV is on, a bar appears at the bottom of the screen over whatever is playing, follows the volume while the button is held, and fades about 2.5 seconds after the last change. It never takes the remote. The number is Home Assistant's volume level times 100, which matches a Denon receiver's default 0–98 scale (in half steps) and Sonos's 0–100. Changes made while Home Assistant was disconnected, and the volume a player reports as it turns on, don't show.
+
+The bar can only be as quick as Home Assistant hears about changes. For a Denon or Marantz receiver, turn on **Use telnet** in the Denon AVR integration's options (Settings → Devices & services → Denon AVR → Configure); without it, Home Assistant only checks the receiver every 10 seconds. Sonos reports changes immediately.
+
+**Test volume bar** in Settings shows it for 5 seconds. Debug builds can also show any level (0–1) over any app:
+
+```bash
+adb shell am broadcast -a com.johnanderson.familyportal.tv.DEBUG_VOLUME -p com.johnanderson.familyportal.tv --ef level 0.455 --ez muted false
 ```
