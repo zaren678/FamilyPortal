@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.WbSunny
@@ -67,6 +68,7 @@ import com.johnanderson.familyportal.core.AppSettings
 import com.johnanderson.familyportal.ha.DiscoveredHomeAssistant
 import com.johnanderson.familyportal.ha.HomeAssistantCameraChoice
 import com.johnanderson.familyportal.ha.HomeAssistantCatalog
+import com.johnanderson.familyportal.ha.HomeAssistantEntityChoice
 import com.johnanderson.familyportal.ha.configuredFor
 import com.johnanderson.familyportal.ha.logicalCameras
 
@@ -109,6 +111,7 @@ fun TvSetupScreen(
     onDone: () -> Unit,
 ) {
     var showAddressDialog by remember { mutableStateOf(false) }
+    var picker by remember { mutableStateOf<SetupPicker?>(null) }
     // Keyed on sign-in so the first calendar takes focus after the code is approved.
     val initialFocus = rememberInitialFocus(googleAuthorized)
     DisposableEffect(Unit) {
@@ -271,8 +274,8 @@ fun TvSetupScreen(
                     settings = settings,
                     catalog = catalog,
                     overlayPermissionGranted = overlayPermissionGranted,
-                    onSelectDoorbellSensor = onSelectDoorbellSensor,
-                    onSelectDoorbellCamera = onSelectDoorbellCamera,
+                    onChooseDoorbellSensor = { picker = SetupPicker.DOORBELL_SENSOR },
+                    onChooseDoorbellCamera = { picker = SetupPicker.DOORBELL_CAMERA },
                     onOpenOverlaySettings = onOpenOverlaySettings,
                     onTestDoorbellPopup = onTestDoorbellPopup,
                 )
@@ -281,7 +284,7 @@ fun TvSetupScreen(
                     settings = settings,
                     catalog = catalog,
                     overlayPermissionGranted = overlayPermissionGranted,
-                    onSelectVolumeEntity = onSelectVolumeEntity,
+                    onChooseVolumeEntity = { picker = SetupPicker.VOLUME_PLAYER },
                     onOpenOverlaySettings = onOpenOverlaySettings,
                     onTestVolumeBar = onTestVolumeBar,
                 )
@@ -299,46 +302,86 @@ fun TvSetupScreen(
             },
         )
     }
+    picker?.let { open ->
+        val close = { picker = null }
+        when (open) {
+            SetupPicker.DOORBELL_SENSOR -> TvChoiceDialog(
+                title = "Person sensor",
+                choices = doorbellSensorChoices(homeAssistantCatalog?.personSensors.orEmpty()),
+                selectedKey = settings.doorbellSensorEntityId,
+                onSelect = { entityId -> close(); onSelectDoorbellSensor(entityId) },
+                onDismiss = close,
+            )
+            SetupPicker.DOORBELL_CAMERA -> TvChoiceDialog(
+                title = "Doorbell camera",
+                choices = settings.cameras.map { camera -> TvChoice(key = camera.id, title = camera.name) },
+                selectedKey = settings.cameras.find { it.isDoorbell }?.id.orEmpty(),
+                onSelect = { cameraId -> close(); onSelectDoorbellCamera(cameraId) },
+                onDismiss = close,
+            )
+            SetupPicker.VOLUME_PLAYER -> TvChoiceDialog(
+                title = "Media player",
+                choices = listOf(TvChoice(key = "", title = "Off")) +
+                    homeAssistantCatalog?.mediaPlayers.orEmpty().map { player ->
+                        TvChoice(key = player.entityId, title = player.name, subtitle = player.entityId)
+                    },
+                selectedKey = settings.volumeEntityId,
+                onSelect = { entityId -> close(); onSelectVolumeEntity(entityId) },
+                onDismiss = close,
+            )
+        }
+    }
+}
+
+/** The settings chosen from a [TvChoiceDialog] rather than listed inline. */
+private enum class SetupPicker { DOORBELL_SENSOR, DOORBELL_CAMERA, VOLUME_PLAYER }
+
+/**
+ * Off, then sensors named for people (Frigate's person sensors are), then the other
+ * motion, occupancy, and presence sensors, which Frigate alone makes several of per camera.
+ */
+internal fun doorbellSensorChoices(sensors: List<HomeAssistantEntityChoice>): List<TvChoice> {
+    val (people, others) = sensors.partition { sensor ->
+        sensor.name.contains("person", ignoreCase = true) || sensor.entityId.contains("person", ignoreCase = true)
+    }
+    fun List<HomeAssistantEntityChoice>.choices(group: String) =
+        map { TvChoice(key = it.entityId, title = it.name, subtitle = it.entityId, group = group) }
+    return listOf(TvChoice(key = "", title = "Off")) +
+        people.choices("Person sensors") +
+        others.choices("Other sensors")
 }
 
 private fun LazyListScope.doorbellPopupSection(
     settings: AppSettings,
     catalog: HomeAssistantCatalog,
     overlayPermissionGranted: Boolean,
-    onSelectDoorbellSensor: (String) -> Unit,
-    onSelectDoorbellCamera: (String) -> Unit,
+    onChooseDoorbellSensor: () -> Unit,
+    onChooseDoorbellCamera: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onTestDoorbellPopup: () -> Unit,
 ) {
     sectionHeader("Doorbell popup", Icons.Default.Doorbell)
     message("Shows the doorbell camera over whatever's playing.")
-    subheader("Sensor")
-    item(key = "doorbell-off") {
-        ListItem(
-            selected = settings.doorbellSensorEntityId.isBlank(),
-            onClick = { onSelectDoorbellSensor("") },
-            leadingContent = { Icon(Icons.Default.NotificationsOff, contentDescription = null) },
-            headlineContent = { Text("Off") },
-        )
-    }
+    val sensorId = settings.doorbellSensorEntityId
+    pickerRow(
+        key = "doorbell-sensor",
+        title = "Person sensor",
+        value = if (sensorId.isBlank()) "Off" else catalog.personSensors.nameOf(sensorId),
+        icon = if (sensorId.isBlank()) Icons.Default.NotificationsOff else Icons.Default.Sensors,
+        onClick = onChooseDoorbellSensor,
+    )
     if (catalog.personSensors.isEmpty()) message("No person sensors found in Home Assistant")
-    items(catalog.personSensors, key = { sensor -> "doorbell-sensor-${sensor.entityId}" }) { sensor ->
-        ListItem(
-            selected = sensor.entityId == settings.doorbellSensorEntityId,
-            onClick = { onSelectDoorbellSensor(sensor.entityId) },
-            headlineContent = { Text(sensor.name) },
-            supportingContent = { Text(sensor.entityId) },
-        )
-    }
-    if (settings.doorbellSensorEntityId.isBlank()) return
+    if (sensorId.isBlank()) return
 
-    subheader("Camera")
-    if (settings.cameras.isEmpty()) message("Turn on a camera above first")
-    items(settings.cameras, key = { camera -> "doorbell-camera-${camera.id}" }) { camera ->
-        ListItem(
-            selected = camera.isDoorbell,
-            onClick = { onSelectDoorbellCamera(camera.id) },
-            headlineContent = { Text(camera.name) },
+    if (settings.cameras.isEmpty()) {
+        message("Turn on a camera above first")
+    } else {
+        pickerRow(
+            key = "doorbell-camera",
+            title = "Camera",
+            value = settings.cameras.find { it.isDoorbell }?.name ?: "Choose a camera",
+            icon = Icons.Default.Videocam,
+            onClick = onChooseDoorbellCamera,
         )
     }
     item(key = "doorbell-permission") {
@@ -368,30 +411,22 @@ private fun LazyListScope.volumeBarSection(
     settings: AppSettings,
     catalog: HomeAssistantCatalog,
     overlayPermissionGranted: Boolean,
-    onSelectVolumeEntity: (String) -> Unit,
+    onChooseVolumeEntity: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onTestVolumeBar: () -> Unit,
 ) {
     sectionHeader("Volume bar", Icons.AutoMirrored.Filled.VolumeUp)
     message("Shows the volume over whatever's playing when it changes, for a receiver or soundbar that can't show its own.")
-    item(key = "volume-off") {
-        ListItem(
-            selected = settings.volumeEntityId.isBlank(),
-            onClick = { onSelectVolumeEntity("") },
-            leadingContent = { Icon(Icons.AutoMirrored.Filled.VolumeOff, contentDescription = null) },
-            headlineContent = { Text("Off") },
-        )
-    }
+    val playerId = settings.volumeEntityId
+    pickerRow(
+        key = "volume-player",
+        title = "Media player",
+        value = if (playerId.isBlank()) "Off" else catalog.mediaPlayers.nameOf(playerId),
+        icon = if (playerId.isBlank()) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+        onClick = onChooseVolumeEntity,
+    )
     if (catalog.mediaPlayers.isEmpty()) message("No media players with volume control found in Home Assistant")
-    items(catalog.mediaPlayers, key = { player -> "volume-player-${player.entityId}" }) { player ->
-        ListItem(
-            selected = player.entityId == settings.volumeEntityId,
-            onClick = { onSelectVolumeEntity(player.entityId) },
-            headlineContent = { Text(player.name) },
-            supportingContent = { Text(player.entityId) },
-        )
-    }
-    if (settings.volumeEntityId.isBlank()) return
+    if (playerId.isBlank()) return
 
     item(key = "volume-permission") {
         ListItem(
@@ -416,24 +451,29 @@ private fun LazyListScope.volumeBarSection(
     }
 }
 
-private fun LazyListScope.subheader(title: String, icon: ImageVector? = null) {
-    item(key = "subheader-$title") {
-        Row(
-            modifier = Modifier.padding(start = 16.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            icon?.let {
-                Icon(it, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(
-                title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+/** A setting picked from a [TvChoiceDialog]: shows the current [value], and OK opens the picker. */
+private fun LazyListScope.pickerRow(
+    key: String,
+    title: String,
+    value: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+) {
+    item(key = key) {
+        ListItem(
+            selected = false,
+            onClick = onClick,
+            leadingContent = { Icon(icon, contentDescription = null) },
+            headlineContent = { Text(title) },
+            supportingContent = { Text(value) },
+            trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
+        )
     }
 }
+
+/** An entity's name, or its ID once it's gone from Home Assistant, so it can still be seen and changed. */
+private fun List<HomeAssistantEntityChoice>.nameOf(entityId: String): String =
+    find { it.entityId == entityId }?.name ?: entityId
 
 private fun LazyListScope.sectionHeader(title: String, icon: ImageVector) {
     item(key = "header-$title") {
