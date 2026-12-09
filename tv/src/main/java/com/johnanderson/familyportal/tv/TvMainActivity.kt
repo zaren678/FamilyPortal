@@ -179,7 +179,6 @@ private fun FamilyPortalTvApp(viewModel: PortalViewModel, historyViewModel: Even
             },
             onAddCamera = { camera -> viewModel.addDiscoveredCamera(camera, doorbell = false) },
             onRemoveCamera = viewModel::deleteCamera,
-            onSetCameraAudio = viewModel::setCameraAudio,
             onSelectWeather = viewModel::selectWeatherEntity,
             overlayPermissionGranted = overlayPermissionGranted,
             onSelectDoorbellSensor = viewModel::selectDoorbellSensor,

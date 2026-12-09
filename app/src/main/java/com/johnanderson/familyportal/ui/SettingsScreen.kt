@@ -81,7 +81,7 @@ fun SettingsScreen(
     onSelectWeather: (String) -> Unit,
     onAddDiscoveredCamera: (HomeAssistantCameraChoice, Boolean) -> Unit,
     onSaveHomeAssistant: (String, String, String) -> Unit,
-    onSaveCamera: (String?, String, String, String, String, Boolean, Boolean) -> Unit,
+    onSaveCamera: (String?, String, String, String, String, Boolean) -> Unit,
     onDeleteCamera: (String) -> Unit,
     onSaveDoorbell: (Int) -> Unit,
     onSetPin: (String) -> Unit,
@@ -181,7 +181,6 @@ fun SettingsScreen(
                         Text("Grid: ${camera.previewEntityId}", style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                if (camera.hasAudio) Text("Audio", color = MaterialTheme.colorScheme.primary)
                 if (camera.isDoorbell) Text("Doorbell", color = MaterialTheme.colorScheme.tertiary)
                 IconButton(onClick = { onDeleteCamera(camera.id) }) {
                     Icon(Icons.Default.Delete, "Delete ${camera.name}")
@@ -270,8 +269,8 @@ fun SettingsScreen(
             existing = editingCamera,
             cameraEntities = homeAssistantCatalog?.cameras.orEmpty(),
             onDismiss = { showCameraDialog = false },
-            onSave = { id, name, entity, previewEntity, rtsp, hasAudio, doorbell ->
-                onSaveCamera(id, name, entity, previewEntity, rtsp, hasAudio, doorbell)
+            onSave = { id, name, entity, previewEntity, rtsp, doorbell ->
+                onSaveCamera(id, name, entity, previewEntity, rtsp, doorbell)
                 showCameraDialog = false
             },
         )
@@ -330,7 +329,7 @@ private fun CameraEditDialog(
     existing: CameraConfig?,
     cameraEntities: List<HomeAssistantEntityChoice>,
     onDismiss: () -> Unit,
-    onSave: (String?, String, String, String, String, Boolean, Boolean) -> Unit,
+    onSave: (String?, String, String, String, String, Boolean) -> Unit,
 ) {
     var name by rememberSaveable(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
     var entity by rememberSaveable(existing?.id) { mutableStateOf(existing?.entityId.orEmpty()) }
@@ -340,7 +339,6 @@ private fun CameraEditDialog(
     var rtsp by rememberSaveable(existing?.id) { mutableStateOf("") }
     var showMainPicker by remember { mutableStateOf(false) }
     var showPreviewPicker by remember { mutableStateOf(false) }
-    var hasAudio by rememberSaveable(existing?.id) { mutableStateOf(existing?.hasAudio == true) }
     var doorbell by rememberSaveable(existing?.id) { mutableStateOf(existing?.isDoorbell == true) }
     if (!showMainPicker && !showPreviewPicker) {
         AlertDialog(
@@ -370,10 +368,6 @@ private fun CameraEditDialog(
                         singleLine = true,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Has audio", Modifier.weight(1f))
-                        Switch(hasAudio, { hasAudio = it })
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Use for doorbell alerts", Modifier.weight(1f))
                         Switch(doorbell, { doorbell = it })
                     }
@@ -382,7 +376,7 @@ private fun CameraEditDialog(
             confirmButton = {
                 TextButton(
                     enabled = name.isNotBlank() && entity.isNotBlank() && (existing != null || rtsp.isNotBlank()),
-                    onClick = { onSave(existing?.id, name, entity, previewEntity, rtsp, hasAudio, doorbell) },
+                    onClick = { onSave(existing?.id, name, entity, previewEntity, rtsp, doorbell) },
                 ) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

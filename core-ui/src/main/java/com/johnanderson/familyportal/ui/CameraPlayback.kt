@@ -33,6 +33,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -214,9 +215,6 @@ fun FullScreenCameraVideo(
     var qualityReady by remember(camera.id, camera.entityId, homeAssistantUrl) { mutableStateOf(false) }
     // Picking the same main stream back up after a hiccup, with its last frame still showing.
     var qualityRecovering by remember(camera.id, camera.entityId, homeAssistantUrl) { mutableStateOf(false) }
-    var previewIsQuality by remember(camera.id, previewCamera.entityId, camera.entityId, homeAssistantUrl) {
-        mutableStateOf(false)
-    }
     var startQuality by remember(camera.id, previewCamera.entityId, camera.entityId, homeAssistantUrl) {
         mutableStateOf(false)
     }
@@ -241,7 +239,8 @@ fun FullScreenCameraVideo(
                 )
             }
         }.onSuccess { uri ->
-            if (uri == streamUri) previewIsQuality = true else qualityStreamUri = uri
+            // The same stream as the preview: it's already playing, so there's nothing to upgrade to.
+            if (uri != streamUri) qualityStreamUri = uri
         }.onFailure {
             Log.e("FamilyPortalCamera", "Quality stream request failed for ${camera.entityId}", it)
             retryQuality()
@@ -261,16 +260,26 @@ fun FullScreenCameraVideo(
         qualityStreamUri = null
         retryQuality()
     }
-    LaunchedEffect(player, qualityPlayer, qualityReady, previewIsQuality, audioEnabled, camera.hasAudio) {
-        val previewAudio = audioEnabled && camera.hasAudio && previewIsQuality
-        val qualityAudio = audioEnabled && camera.hasAudio && qualityReady
-        player?.setAudioAttributes(CAMERA_AUDIO_ATTRIBUTES, previewAudio)
-        player?.volume = if (previewAudio) 1f else 0f
-        qualityPlayer?.setAudioAttributes(CAMERA_AUDIO_ATTRIBUTES, qualityAudio)
-        qualityPlayer?.volume = if (qualityAudio) 1f else 0f
+    var previewHasAudio by remember(player) { mutableStateOf(false) }
+    var qualityHasAudio by remember(qualityPlayer) { mutableStateOf(false) }
+    // Sound comes from the stream on screen, if it has any: substreams often don't.
+    val audioPlayer = when {
+        qualityReady -> qualityPlayer.takeIf { qualityHasAudio }
+        !playbackFailed -> player.takeIf { previewHasAudio }
+        else -> null
+    }
+    LaunchedEffect(player, qualityPlayer, audioPlayer, audioEnabled) {
+        listOfNotNull(player, qualityPlayer).forEach { candidate ->
+            val audible = audioEnabled && candidate == audioPlayer
+            candidate.setAudioAttributes(CAMERA_AUDIO_ATTRIBUTES, audible)
+            candidate.volume = if (audible) 1f else 0f
+        }
     }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                tracks.playableAudio("Preview", previewCamera.entityId)?.let { previewHasAudio = it }
+            }
             override fun onRenderedFirstFrame() {
                 playbackReady = true
                 playbackFailed = false
@@ -290,6 +299,10 @@ fun FullScreenCameraVideo(
     }
     DisposableEffect(qualityPlayer) {
         val listener = object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                tracks.playableAudio("Main", camera.entityId)?.let { qualityHasAudio = it }
+            }
+
             override fun onRenderedFirstFrame() {
                 Log.i("FamilyPortalCamera", "Quality stream playing for ${camera.entityId}")
                 qualityReady = true
@@ -378,10 +391,28 @@ fun FullScreenCameraVideo(
         if (!playbackFailed && !playbackReady && !qualityReady) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         }
-        val audioAvailable = (!playbackFailed || qualityReady) &&
-            (player != null || qualityPlayer != null) && camera.hasAudio
-        overlay(audioAvailable)
+        overlay(audioPlayer != null)
     }
+}
+
+/**
+ * Whether the stream has an audio track this device can play, or null while the
+ * tracks aren't known: re-preparing after an error clears them for a moment, and
+ * that shouldn't flicker the mute button. Logs every track, since a camera that
+ * should have sound but doesn't is usually Home Assistant dropping an audio codec
+ * it can't stream.
+ */
+private fun Tracks.playableAudio(stream: String, entityId: String): Boolean? {
+    if (isEmpty) return null
+    val formats = groups.flatMap { group ->
+        (0 until group.length).map { index ->
+            val format = group.getTrackFormat(index)
+            val codec = format.codecs ?: format.sampleMimeType ?: "unknown"
+            if (group.isTrackSupported(index)) codec else "$codec (can't play)"
+        }
+    }
+    Log.i("FamilyPortalCamera", "$stream stream for $entityId carries: ${formats.joinToString()}")
+    return isTypeSupported(C.TRACK_TYPE_AUDIO)
 }
 
 /** Starts playing [uri] muted; callers raise the volume when audio is wanted. */

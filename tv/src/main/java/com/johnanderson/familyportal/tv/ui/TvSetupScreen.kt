@@ -97,7 +97,6 @@ fun TvSetupScreen(
     onConnectHomeAssistant: (String) -> Unit,
     onAddCamera: (HomeAssistantCameraChoice) -> Unit,
     onRemoveCamera: (String) -> Unit,
-    onSetCameraAudio: (String, Boolean) -> Unit,
     onSelectWeather: (String) -> Unit,
     overlayPermissionGranted: Boolean,
     onSelectDoorbellSensor: (String) -> Unit,
@@ -257,18 +256,6 @@ fun TvSetupScreen(
                         trailingContent = { Switch(checked = configured != null, onCheckedChange = null) },
                     )
                 }
-                if (settings.cameras.isNotEmpty()) {
-                    subheader("Sound in full screen", Icons.AutoMirrored.Filled.VolumeUp)
-                    items(settings.cameras, key = { camera -> "audio-${camera.id}" }) { camera ->
-                        ListItem(
-                            selected = false,
-                            onClick = { onSetCameraAudio(camera.id, !camera.hasAudio) },
-                            headlineContent = { Text(camera.name) },
-                            trailingContent = { Switch(checked = camera.hasAudio, onCheckedChange = null) },
-                        )
-                    }
-                }
-
                 if (catalog.weather.isNotEmpty()) {
                     sectionHeader("Weather", Icons.Default.WbSunny)
                     items(catalog.weather, key = { entity -> "weather-${entity.entityId}" }) { entity ->

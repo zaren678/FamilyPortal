@@ -270,7 +270,6 @@ class PortalViewModel(
             entityId = camera.main.entityId,
             previewEntityId = camera.preview?.entityId.orEmpty(),
             rtspUri = "",
-            hasAudio = false,
             doorbell = doorbell,
         )
 
@@ -322,7 +321,6 @@ class PortalViewModel(
         entityId: String,
         previewEntityId: String,
         rtspUri: String,
-        hasAudio: Boolean,
         doorbell: Boolean,
     ) =
         viewModelScope.launch {
@@ -335,7 +333,6 @@ class PortalViewModel(
                     entityId = entityId.trim(),
                     previewEntityId = previewEntityId.trim(),
                     rtspSecretKey = com.johnanderson.familyportal.core.SecureStore.rtspKey(id),
-                    hasAudio = hasAudio,
                     isDoorbell = doorbell,
                 )
                 val updatedEntityIds = updated.entityIds()
@@ -358,12 +355,6 @@ class PortalViewModel(
         graph.secureStore.remove(com.johnanderson.familyportal.core.SecureStore.rtspKey(cameraId))
         graph.settingsRepository.update { current ->
             current.copy(cameras = current.cameras.filterNot { it.id == cameraId })
-        }
-    }
-
-    fun setCameraAudio(cameraId: String, hasAudio: Boolean) = viewModelScope.launch {
-        graph.settingsRepository.update { current ->
-            current.copy(cameras = current.cameras.map { if (it.id == cameraId) it.copy(hasAudio = hasAudio) else it })
         }
     }
 
