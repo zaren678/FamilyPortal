@@ -9,13 +9,14 @@ import com.johnanderson.familyportal.calendar.CalendarSyncState
 import com.johnanderson.familyportal.calendar.GoogleDeviceAuthorization
 import com.johnanderson.familyportal.core.AppSettings
 import com.johnanderson.familyportal.core.CameraConfig
+import com.johnanderson.familyportal.core.ConnectionState
 import com.johnanderson.familyportal.core.PortalTab
 import com.johnanderson.familyportal.core.entityIds
 import com.johnanderson.familyportal.ha.DiscoveredHomeAssistant
 import com.johnanderson.familyportal.ha.HomeAssistantCameraChoice
 import com.johnanderson.familyportal.ha.HomeAssistantCatalog
 import com.johnanderson.familyportal.ha.WeatherSnapshot
-import com.johnanderson.familyportal.ha.findLogicalCamera
+import com.johnanderson.familyportal.ha.pairStreams
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +30,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
@@ -62,6 +65,8 @@ class PortalViewModel(
     val discoveredHomeAssistants: StateFlow<List<DiscoveredHomeAssistant>> = graph.homeAssistantDiscovery.discovered
     private val _homeAssistantCatalog = MutableStateFlow<HomeAssistantCatalog?>(null)
     val homeAssistantCatalog: StateFlow<HomeAssistantCatalog?> = _homeAssistantCatalog.asStateFlow()
+    // One catalog load at a time, so a slower, older answer can't replace a newer one.
+    private val catalogLoads = Mutex()
     private val _homeAssistantSetupBusy = MutableStateFlow(false)
     val homeAssistantSetupBusy: StateFlow<Boolean> = _homeAssistantSetupBusy.asStateFlow()
     private val _homeAssistantSetupError = MutableStateFlow<String?>(null)
@@ -115,6 +120,18 @@ class PortalViewModel(
                 if (value.homeAssistantUrl.isNotBlank() && _homeAssistantCatalog.value == null) {
                     loadHomeAssistantCatalog(value.homeAssistantUrl)
                 }
+            }
+        }
+        viewModelScope.launch {
+            // Home Assistant restarts to update an integration, which can rename or remove
+            // camera entities, so re-pair streams each time it comes back. The first
+            // connection only needs the catalog if the load above failed, e.g. because
+            // Home Assistant was down. Settings changes reconnect too, which costs a reload.
+            var connectedBefore = false
+            graph.homeAssistantClient.connectionState.collectLatest { state ->
+                if (state != ConnectionState.CONNECTED) return@collectLatest
+                refreshCatalogOnceStarted(onlyIfMissing = !connectedBefore)
+                connectedBefore = true
             }
         }
         viewModelScope.launch {
@@ -222,13 +239,15 @@ class PortalViewModel(
         if (baseUrl.isBlank()) return@launch
         _homeAssistantSetupBusy.value = true
         _homeAssistantSetupError.value = null
-        runCatching { graph.homeAssistantCatalogClient.load(baseUrl) }
-            .onSuccess { catalog ->
-                _homeAssistantCatalog.value = catalog
-                pairDiscoveredCameraStreams(catalog)
-            }
+        runCatching { catalogLoads.withLock { applyCatalog(graph.homeAssistantCatalogClient.load(baseUrl)) } }
             .onFailure { _homeAssistantSetupError.value = it.message ?: "Unable to load entities" }
         _homeAssistantSetupBusy.value = false
+    }
+
+    /** Callers hold [catalogLoads]. */
+    private suspend fun applyCatalog(catalog: HomeAssistantCatalog) {
+        _homeAssistantCatalog.value = catalog
+        pairDiscoveredCameraStreams(catalog)
     }
 
     fun selectDoorbellSensor(entityId: String) = viewModelScope.launch {
@@ -257,18 +276,29 @@ class PortalViewModel(
 
     private suspend fun pairDiscoveredCameraStreams(catalog: HomeAssistantCatalog) {
         graph.settingsRepository.update { current ->
-            val paired = current.cameras.map { camera ->
-                val discovered = catalog.findLogicalCamera(
-                    entityId = camera.entityId,
-                    previewEntityId = camera.previewEntityId,
-                    name = camera.name,
-                ) ?: return@map camera
-                camera.copy(
-                    entityId = discovered.main.entityId,
-                    previewEntityId = discovered.preview?.entityId ?: camera.previewEntityId,
-                )
+            current.copy(cameras = current.cameras.map(catalog::pairStreams))
+        }
+    }
+
+    /**
+     * Reloads the catalog and re-pairs camera streams once Home Assistant has finished
+     * starting, without touching the setup screens' busy and error state. With
+     * [onlyIfMissing], stops as soon as some other load has gotten a catalog.
+     */
+    private suspend fun refreshCatalogOnceStarted(onlyIfMissing: Boolean) {
+        repeat(CATALOG_STARTUP_ATTEMPTS) {
+            val baseUrl = settings.value?.homeAssistantUrl.orEmpty()
+            if (baseUrl.isBlank()) return
+            val done = catalogLoads.withLock {
+                if (onlyIfMissing && _homeAssistantCatalog.value != null) return@withLock true
+                val catalog = runCatching { graph.homeAssistantCatalogClient.load(baseUrl) }.getOrNull()
+                    ?.takeIf { it.complete }
+                    ?: return@withLock false
+                applyCatalog(catalog)
+                true
             }
-            current.copy(cameras = paired)
+            if (done) return
+            delay(CATALOG_STARTUP_RETRY_MILLIS)
         }
     }
 
@@ -365,6 +395,10 @@ class PortalViewModel(
     }
 
     companion object {
+        // How long to wait for a restarting Home Assistant: 5 minutes, in 15-second steps.
+        private const val CATALOG_STARTUP_ATTEMPTS = 20
+        private const val CATALOG_STARTUP_RETRY_MILLIS = 15_000L
+
         private fun currentSunday(): LocalDate = LocalDate.now()
             .with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
 

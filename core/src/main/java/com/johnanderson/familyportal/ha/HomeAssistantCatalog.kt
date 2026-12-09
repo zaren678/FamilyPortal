@@ -76,16 +76,40 @@ fun HomeAssistantCatalog.findLogicalCamera(
     name: String,
 ): HomeAssistantCameraChoice? {
     val logicalCameras = logicalCameras()
-    logicalCameras.firstOrNull { camera ->
-        camera.main.entityId == entityId ||
-            camera.preview?.entityId == entityId ||
-            camera.main.entityId == previewEntityId ||
-            camera.preview?.entityId == previewEntityId
-    }?.let { return it }
+    // The camera's own main entity first: a hand-picked preview that isn't named like a
+    // substream is a logical camera of its own, and may sort ahead of the real one.
+    val match = logicalCameras.firstOrNull { it.main.entityId == entityId }
+        ?: logicalCameras.firstOrNull { it.preview?.entityId == entityId }
+        ?: logicalCameras.firstOrNull { it.main.entityId == previewEntityId || it.preview?.entityId == previewEntityId }
+    match?.let { return it }
 
     if (cameras.any { it.entityId == entityId }) return null
     return logicalCameras.filter { it.main.cameraDisplayNameKey() == name.cameraDisplayNameKey() }
         .singleOrNull()
+}
+
+/**
+ * [camera] pointed at its Home Assistant entities as they're named now. Follows a main
+ * or preview entity that was renamed, and drops a preview entity Home Assistant no
+ * longer has (e.g. an integration update removed it) so the main stream is used
+ * instead of asking for a stream that can't load. Once Home Assistant is running it
+ * lists every registered entity, with a placeholder state for any whose integration
+ * hasn't loaded, so a preview missing then is really gone. While it's still starting,
+ * a missing entity may just not be loaded yet, so the preview is kept.
+ */
+fun HomeAssistantCatalog.pairStreams(camera: CameraConfig): CameraConfig {
+    val discovered = findLogicalCamera(
+        entityId = camera.entityId,
+        previewEntityId = camera.previewEntityId,
+        name = camera.name,
+    ) ?: return camera
+    val savedPreview = camera.previewEntityId.takeIf { saved ->
+        !complete || cameras.any { it.entityId == saved }
+    }.orEmpty()
+    return camera.copy(
+        entityId = discovered.main.entityId,
+        previewEntityId = discovered.preview?.entityId ?: savedPreview,
+    )
 }
 
 private fun HomeAssistantEntityChoice.cameraDisplayNameKey(): String = name.cameraDisplayNameKey()
@@ -114,6 +138,11 @@ data class HomeAssistantCatalog(
     val weather: List<HomeAssistantEntityChoice> = emptyList(),
     /** Media players whose volume Home Assistant can set, such as receivers, soundbars, and speakers. */
     val mediaPlayers: List<HomeAssistantEntityChoice> = emptyList(),
+    /**
+     * Whether Home Assistant had finished starting, so an entity missing from these lists
+     * is really gone rather than belonging to an integration that hasn't loaded yet.
+     */
+    val complete: Boolean = true,
 )
 
 class HomeAssistantCatalogClient(
@@ -123,6 +152,8 @@ class HomeAssistantCatalogClient(
 ) {
     suspend fun load(baseUrl: String): HomeAssistantCatalog = withContext(Dispatchers.IO) {
         val token = authManager.accessToken() ?: throw IOException("Home Assistant authorization is required")
+        // Asked before the states, so a "running" answer covers every entity in them.
+        val running = isRunning(baseUrl, token)
         val request = Request.Builder()
             .url("${baseUrl.trimEnd('/')}/api/states")
             .header("Authorization", "Bearer $token")
@@ -155,8 +186,31 @@ class HomeAssistantCatalogClient(
                 .filter { (state, _) -> state.isVolumeControllable() }
                 .map { (_, choice) -> choice }
                 .sortedBy(HomeAssistantEntityChoice::name),
+            complete = running,
         )
     }
+
+    /**
+     * Whether Home Assistant has finished starting. Its API answers early in startup,
+     * before every integration has created its entities. Unknown counts as not running,
+     * so callers don't treat missing entities as removed.
+     */
+    private fun isRunning(baseUrl: String, token: String): Boolean {
+        val request = Request.Builder()
+            .url("${baseUrl.trimEnd('/')}/api/config")
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/json")
+            .build()
+        return runCatching {
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use false
+                json.decodeFromString<ConfigResponse>(response.body?.string().orEmpty()).state == RUNNING
+            }
+        }.getOrDefault(false)
+    }
+
+    @Serializable
+    private data class ConfigResponse(val state: String? = null)
 
     @Serializable
     private data class StateResponse(
@@ -195,5 +249,7 @@ class HomeAssistantCatalogClient(
         // Frigate's default MQTT client ID, which the integration uses to name the server.
         const val DEFAULT_FRIGATE_INSTANCE = "frigate"
         const val VOLUME_SET_FEATURE = 4L
+        // Home Assistant's CoreState once startup has finished.
+        const val RUNNING = "RUNNING"
     }
 }
