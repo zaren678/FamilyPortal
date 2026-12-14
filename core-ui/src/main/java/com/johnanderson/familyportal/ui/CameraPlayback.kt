@@ -2,6 +2,7 @@ package com.johnanderson.familyportal.ui
 
 import android.content.Context
 import android.util.Log
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
@@ -45,6 +46,7 @@ import coil3.compose.AsyncImage
 import com.johnanderson.familyportal.camera.CameraRepository
 import com.johnanderson.familyportal.core.CameraConfig
 import com.johnanderson.familyportal.core.previewStream
+import com.johnanderson.familyportal.coreui.R
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -79,7 +81,10 @@ fun PrewarmCameraStreams(
     }
 }
 
-/** Muted live preview for a grid tile, with retry, stall detection, and a loading spinner. */
+/**
+ * Muted live preview for a grid tile, with retry, stall detection, and a loading spinner.
+ * Set [overOtherVideo] when it's drawn over another app's video: see [PlayerSurface].
+ */
 @Composable
 fun LiveCameraPreview(
     camera: CameraConfig,
@@ -88,6 +93,7 @@ fun LiveCameraPreview(
     active: Boolean,
     startupDelayMillis: Long,
     modifier: Modifier = Modifier,
+    overOtherVideo: Boolean = false,
 ) {
     val context = LocalContext.current
     val gridCamera = remember(camera) { camera.previewStream() }
@@ -147,7 +153,7 @@ fun LiveCameraPreview(
         contentAlignment = Alignment.Center,
     ) {
         if (player != null) {
-            PlayerSurface(player, Modifier.fillMaxSize())
+            PlayerSurface(player, Modifier.fillMaxSize(), textureView = overOtherVideo)
         }
         if (!ready) CircularProgressIndicator()
     }
@@ -446,13 +452,29 @@ private object CameraLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
     }
 }
 
-/** [keepLastFrame] leaves the last frame up, instead of black, while [player] re-prepares. */
+/**
+ * [keepLastFrame] leaves the last frame up, instead of black, while [player] re-prepares.
+ *
+ * [textureView] draws the video into this window's own pixels instead of handing the TV a
+ * separate video layer. Use it over another app's video: on the SHIELD a second video
+ * layer makes the AI upscaler switch videos, which blanks the one behind for a second.
+ */
 @OptIn(UnstableApi::class) // setKeepContentOnPlayerReset
 @Composable
-private fun PlayerSurface(player: ExoPlayer, modifier: Modifier = Modifier, keepLastFrame: Boolean = false) {
+private fun PlayerSurface(
+    player: ExoPlayer,
+    modifier: Modifier = Modifier,
+    keepLastFrame: Boolean = false,
+    textureView: Boolean = false,
+) {
     AndroidView(
-        factory = {
-            PlayerView(it).apply {
+        factory = { context ->
+            val view = if (textureView) {
+                LayoutInflater.from(context).inflate(R.layout.texture_player_view, null) as PlayerView
+            } else {
+                PlayerView(context)
+            }
+            view.apply {
                 this.player = player
                 useController = false
                 setKeepContentOnPlayerReset(keepLastFrame)

@@ -229,6 +229,7 @@ private fun OverlayFrame(
                 active = true,
                 startupDelayMillis = 0L,
                 modifier = Modifier.fillMaxSize().padding(3.dp),
+                overOtherVideo = true,
             )
         } else {
             Text("No doorbell camera is set up", modifier = Modifier.align(Alignment.Center), color = Color.White)
